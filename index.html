@@ -11,12 +11,13 @@
 body{background:var(--bg);color:var(--fg);font-family:-apple-system,"Noto Sans TC",sans-serif;padding:calc(12px + env(safe-area-inset-top,0px)) 12px calc(12px + env(safe-area-inset-bottom,0px));max-width:640px;margin:auto;overflow-y:auto}
 h1{font-size:20px;margin:4px 0 10px}button{font:inherit;border:0;border-radius:10px;padding:10px 16px;background:var(--acc);color:#fff;cursor:pointer}
 button.g{background:var(--card);color:var(--fg);border:1px solid var(--line)}button.r{background:#c0392b}button:disabled{opacity:.5}
-.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}input{font:inherit;padding:10px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg);min-width:0}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}input,select{font:inherit;padding:10px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg);min-width:0}
 .cards{display:flex;gap:10px;overflow-x:auto;padding-bottom:8px}
 .pc{flex:0 0 auto;width:min(260px,78vw);background:var(--card);border:2px solid var(--line);border-radius:12px;padding:8px;transition:border-color .3s,transform .3s}
 .pc.cur{border-color:var(--acc);transform:translateY(-3px)}.pc h3{margin:0 0 6px;font-size:14px;display:flex;justify-content:space-between}
 .g5{display:grid;grid-template-columns:repeat(5,1fr);gap:3px}
 .c{aspect-ratio:1;display:flex;align-items:center;justify-content:center;border-radius:6px;background:var(--bg);font-size:15px;font-weight:600;transition:background .4s}
+.s3 .c{font-size:26px}.s4 .c{font-size:20px}
 .c.m{background:var(--mark);color:var(--acc);animation:pop .45s}.c.w{background:var(--win);color:#fff}
 @keyframes pop{0%{transform:scale(1)}40%{transform:scale(1.35)}100%{transform:scale(1)}}
 .panel{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin:10px 0}
@@ -35,8 +36,8 @@ button.g{background:var(--card);color:var(--fg);border:1px solid var(--line)}but
 <script>
 const $=document.getElementById('app'),$ov=document.getElementById('ov');
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const LINES=[];for(let i=0;i<5;i++){LINES.push([0,1,2,3,4].map(j=>i*5+j),[0,1,2,3,4].map(j=>j*5+i))}
-LINES.push([0,6,12,18,24],[4,8,12,16,20]);
+const LC={};const linesFor=n=>LC[n]||(LC[n]=(()=>{const L=[];for(let i=0;i<n;i++){L.push(Array.from({length:n},(_,j)=>i*n+j),Array.from({length:n},(_,j)=>j*n+i))}
+ L.push(Array.from({length:n},(_,i)=>i*n+i),Array.from({length:n},(_,i)=>i*n+n-1-i));return L})());
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 let ws,cid=localStorage.cid||(localStorage.cid=Math.random().toString(36).slice(2,10)+Date.now().toString(36));
 const M={name:localStorage.name||'',view:'home',rooms:[],q:'',st:null,waiting:null,seq:undefined,anim:false,queue:[],online:false};
@@ -65,17 +66,18 @@ async function playRoll(m){M.anim=true;const L=m.lastRoll,who=m.members.find(x=>
  $ov.className='';M.st=m;M.anim=false;render();
  if(M.queue.length)handle(M.queue.shift())}
 
-const nLines=(card,called)=>LINES.filter(l=>l.every(i=>called.has(card[i]))).length;
-function cardHTML(st,p,called,pre){const W=new Set();LINES.forEach(l=>{if(l.every(i=>called.has(p.card[i])))l.forEach(i=>W.add(i))});
+const nLines=(card,called,n)=>linesFor(n).filter(l=>l.every(i=>called.has(card[i]))).length;
+function cardHTML(st,p,called,pre){const W=new Set();linesFor(st.size).forEach(l=>{if(l.every(i=>called.has(p.card[i])))l.forEach(i=>W.add(i))});
  const cur=!pre&&st.status==='play'&&st.S.curId===p.id;
- return `<div class="pc ${cur?'cur':''}"><h3><span>${esc(p.name)}${p.id===cid?'(你)':''}${p.id===st.hostId?' 👑':''}</span><span>${nLines(p.card,called)} 連線</span></h3><div class="g5">${p.card.map((v,i)=>`<div class="c ${W.has(i)?'w':called.has(v)?'m':''}">${v}</div>`).join('')}</div>${pre&&p.id===cid?`<button class="g" style="margin-top:8px;width:100%" onclick="send({t:'reroll'})">🎲 重抽模板</button>`:''}</div>`}
+ return `<div class="pc ${cur?'cur':''}"><h3><span>${p.bot?'🤖 ':''}${esc(p.name)}${p.id===cid?'(你)':''}${p.id===st.hostId?' 👑':''}</span><span>${nLines(p.card,called,st.size)} 連線</span></h3><div class="g5 s${st.size}" style="grid-template-columns:repeat(${st.size},1fr)">${p.card.map((v,i)=>`<div class="c ${W.has(i)?'w':called.has(v)?'m':''}">${v}</div>`).join('')}</div>${pre&&p.bot&&st.hostId===cid?`<button class="g" style="margin-top:8px;width:100%" onclick="send({t:'rmbot',id:'${p.id}'})">✕ 移除電腦</button>`:''}${pre&&p.id===cid?`<button class="g" style="margin-top:8px;width:100%" onclick="send({t:'reroll'})">🎲 重抽模板</button>`:''}</div>`}
 
 function render(){
  if(!M.online){$.innerHTML='<div class="panel">連線中…(若一直卡住,請確認網路與伺服器)</div>';return}
  if(!M.name&&M.view==='home'){$.innerHTML=`<div class="panel"><b>你的名字</b><div class="row" style="margin-top:8px"><input id="nm" maxlength="12" placeholder="輸入暱稱"><button onclick="setName()">確定</button></div></div>`;return}
  if(M.view==='home'){$.innerHTML=`<div class="panel"><div class="mut">哈囉,${esc(M.name)} <a href="#" onclick="M.name='';localStorage.name='';render();return false">改名</a></div>
-  <div style="display:grid;gap:10px;margin-top:10px"><button onclick="newRoom()">➕ 開新房間</button><button class="g" onclick="M.view='browse';render()">🔍 搜尋房間</button></div></div>
-  <div class="panel mut">規則:每人一張 5×5 乘法表模板。輪流擲 9 面骰,當前點數 × 前一位玩家的點數 = 叫號,有該數字的人都標記。第一位先擲 2 次。先連成一線者獲勝;多人同時連線則繼續,直到再有人多連一線。</div>`;return}
+  <div style="display:grid;gap:10px;margin-top:10px"><button onclick="newRoom()">➕ 開新房間</button><button class="g" onclick="M.view='browse';render()">🔍 搜尋房間</button>
+  <div class="row"><select id="sz"><option value="3">3×3</option><option value="4">4×4</option><option value="5" selected>5×5</option></select><select id="nb"><option value="1">1 個電腦</option><option value="2">2 個電腦</option><option value="3">3 個電腦</option></select><button class="g" style="flex:1" onclick="send({t:'solo',bots:+document.getElementById('nb').value,size:+document.getElementById('sz').value})">🤖 單人對電腦</button></div></div></div>
+  <div class="panel mut">規則:每人一張乘法表模板(可選 3×3、4×4、5×5)。輪流擲 9 面骰,當前點數 × 前一位玩家的點數 = 叫號,有該數字的人都標記。第一位先擲 2 次。先連成一線者獲勝;多人同時連線則繼續,直到再有人多連一線。</div>`;return}
  if(M.view==='browse'){
   const q=M.q.trim().toLowerCase(),L=M.rooms.filter(r=>!q||(r.name+r.host+r.id).toLowerCase().includes(q));
   $.innerHTML=`<div class="row"><button class="g" onclick="M.view='home';send({t:'cancel'});M.waiting=null;render()">← 返回</button><input id="sq" placeholder="搜尋房名/房主/代碼" value="${esc(M.q)}" oninput="M.q=this.value;render();document.getElementById('sq').focus()" style="flex:1"></div>
@@ -87,8 +89,8 @@ function render(){
  const foot=`<button class="g r" style="margin-top:10px;width:100%" onclick="if(confirm('${st.status==='over'?'離開房間?':'離開會結束整場遊戲,確定?'}'))send({t:'leave'})">離開</button>`;
  if(st.status==='lobby'){
   $.innerHTML=head+(host&&st.pending.length?`<div class="panel"><b>📨 加入申請</b>${st.pending.map(p=>`<div class="li"><span>${esc(p.name)}</span><span class="row"><button onclick="send({t:'decide',id:'${p.id}',ok:true})">同意</button><button class="g" onclick="send({t:'decide',id:'${p.id}',ok:false})">拒絕</button></span></div>`).join('')}</div>`:'')+
-   `<div class="mut" style="margin:6px 0">已加入 ${st.members.length}/6 人。其他人可在「搜尋房間」找到這個房間並申請。</div><div class="cards">${order.map(p=>cardHTML(st,p,called,true)).join('')}</div>`+
-   (host?`<button style="width:100%" ${st.members.length<2?'disabled':''} onclick="send({t:'start'})">開始遊戲(至少 2 人)</button>`:'<div class="mut">等待房主開始…</div>')+foot;return}
+   `<div class="mut" style="margin:6px 0">已加入 ${st.members.length}/6 人。其他人可在「搜尋房間」找到這個房間並申請,也可以加入電腦玩家。</div><div class="row" style="margin-bottom:8px"><span class="mut">模板大小</span>${host?[3,4,5].map(n=>`<button class="${st.size===n?'':'g'}" onclick="send({t:'size',n:${n}})">${n}×${n}</button>`).join(''):`<b>${st.size}×${st.size}</b>`}</div><div class="cards">${order.map(p=>cardHTML(st,p,called,true)).join('')}</div>`+
+   (host?`<button class="g" style="width:100%;margin-bottom:8px" ${st.members.length>=6?'disabled':''} onclick="send({t:'addbot'})">🤖 加入電腦玩家</button><button style="width:100%" ${st.members.length<2?'disabled':''} onclick="send({t:'start'})">開始遊戲(至少 2 人)</button>`:'<div class="mut">等待房主開始…</div>')+foot;return}
  const cur=st.members.find(x=>x.id===st.S.curId),mine=st.S.curId===cid,first=st.S.log.length===0;
  let mid;
  if(st.S.win)mid=`<div class="panel"><div class="eq">🏆 ${st.S.win.map(id=>esc(st.members.find(x=>x.id===id).name)).join('、')} 獲勝!</div><div class="mut">最後叫號:${st.S.lastEq}</div></div>`;
