@@ -27,7 +27,7 @@ function replay(r){const M=r.members,S={marks:{},log:[],fin:null,level:0,win:nul
  return S}
 const answerer=r=>r.members[(r.turnNo+r.turn.off)%r.members.length];
 function stateFor(r,vid){const S=replay(r),M=r.members,T=r.turn,marks={};M.forEach(m=>marks[m.id]=[...S.marks[m.id]]);
- return {t:'state',id:r.id,name:r.name,status:r.status,phase:r.phase,gameNo:r.gameNo,size:r.size,limit:r.limit,hostId:r.hostId,seq:r.seq,
+ return {t:'state',id:r.id,name:r.name,status:r.status,phase:r.phase,gameNo:r.gameNo,size:r.size,limit:r.limit,level:r.level,hostId:r.hostId,seq:r.seq,
   members:M.map(m=>({id:m.id,name:m.name,card:m.card,bot:!!m.bot})),
   pending:vid===r.hostId?r.pending.map(p=>({id:p.id,name:p.name})):[],orderInfo:r.phase==='order'?r.orderInfo:null,
   turn:T?{dice:T.dice,free:T.free,phase:T.phase,off:T.off,ansId:answerer(r).id,msLeft:Math.max(0,T.ends-Date.now())}:null,lastCall:r.lastCall,
@@ -38,7 +38,7 @@ function pushList(){const L=[...rooms.values()].filter(r=>r.status==='lobby'&&!r
 const genId=()=>{let id;do{id=Array.from({length:4},()=>'ABCDEFGHJKMNPQRSTUVWXYZ23456789'[rnd(31)]).join('')}while(rooms.has(id));return id};
 const mk=(c,n=5)=>({id:c.id,name:c.name,card:newCard(n)});
 const mkBot=(i,n)=>({id:'bot-'+i+Math.random().toString(36).slice(2,6),name:'電腦'+i,card:newCard(n),bot:true});
-const newRoom=(o)=>({calls:[],turnNo:0,turn:null,phase:'lobby',gameNo:0,orderInfo:null,tk:0,lastCall:null,timer:null,seq:0,pending:[],size:5,limit:10,...o});
+const newRoom=(o)=>({calls:[],turnNo:0,turn:null,phase:'lobby',gameNo:0,orderInfo:null,tk:0,lastCall:null,timer:null,seq:0,pending:[],size:5,limit:10,level:2,...o});
 
 /* 開局:每人擲骰決定順序(平手的人重擲)→ 3 顆骰限時作答 → 答錯/超時由下一位補答 */
 const pairs=d=>[d[0]*d[1],d[0]*d[2],d[1]*d[2]];
@@ -67,10 +67,20 @@ function resolve(r,key,v){if(rooms.get(r.id)!==r||r.status!=='play'||!r.turn||r.
  if(T.off>=n){r.lastCall.none=true;T.off=n-1;T.phase='done';pushRoom(r);
   r.timer=setTimeout(()=>{if(rooms.get(r.id)!==r)return;r.turnNo++;startTurn(r)},PAUSE);return}
  T.ends=Date.now()+PASS+r.limit*1000;schedule(r)}
-function botPlay(r,cur,key,lead){const S=replay(r),mine=S.marks[cur.id];const opts=r.turn.free?cur.card.filter(v=>!mine.has(v)):pairs(r.turn.dice);
- const good=opts.filter(v=>cur.card.includes(v)&&!mine.has(v)),pool=good.length?good:opts;
- if(!pool.length||Math.random()<0.15)return;
- const pick=pool[rnd(pool.length)];setTimeout(()=>resolve(r,key,pick),Math.max(0,lead)+800+rnd(r.limit*700))}
+/* 電腦強度:1 弱 / 2 中 / 3 強 —— 差別在答對率、反應速度、選號策略 */
+const LV={1:{acc:.55,lo:.45,hi:.95},2:{acc:.8,lo:.2,hi:.7},3:{acc:.97,lo:.02,hi:.3}};
+function gain(card,marked,v,n){const i=card.indexOf(v);if(i<0||marked.has(v))return 0;
+ return linesFor(n).filter(l=>l.includes(i)).reduce((g,l)=>{const k=l.filter(j=>marked.has(card[j])).length;return g+(k+1)**2-k**2+(k+1===n?1000:0)},0)}
+function botPlay(r,cur,key,lead){const S=replay(r),mine=S.marks[cur.id],lv=LV[r.level]||LV[2],T=r.turn,all=T.off===0;
+ const opts=T.free?cur.card.filter(v=>!mine.has(v)):pairs(T.dice);if(!opts.length)return;
+ let pick;
+ if(r.level===1)pick=opts[rnd(opts.length)];                                   // 弱:亂選
+ else if(r.level===2){const g=opts.filter(v=>cur.card.includes(v)&&!mine.has(v));const pool=g.length?g:opts;pick=pool[rnd(pool.length)]}   // 中:優先選自己模板有的
+ else{const sc=v=>gain(cur.card,mine,v,r.size)-(all?.7*Math.max(0,...r.members.filter(m=>m!==cur).map(m=>gain(m.card,S.marks[m.id],v,r.size))):0);   // 強:算分,盡量幫自己、不幫對手
+  pick=opts.slice().sort((a,b)=>sc(b)-sc(a)||rnd(3)-1)[0]}
+ let ans=pick;if(Math.random()>lv.acc){if(Math.random()<.5)return;ans=pick+1}                        // 失手:超時或答錯
+ const delay=Math.min(800+r.limit*1000*(lv.lo+Math.random()*(lv.hi-lv.lo)),r.limit*1000-500);
+ setTimeout(()=>resolve(r,key,ans),Math.max(0,lead)+delay)}
 
 function removeFrom(r,id){r.members=r.members.filter(m=>m.id!==id);r.pending=r.pending.filter(p=>p.id!==id);const c=clients.get(id);if(c)c.room=null}
 function leave(c){const r=rooms.get(c.room);if(!r){c.room=null;return}
@@ -89,7 +99,7 @@ wss.on('connection',ws=>{let c=null;
   if(m.t==='create'&&!c.room){const id=genId(),nr=newRoom({id,name:String(m.name||c.name+' 的房間').slice(0,20),hostId:c.id,status:'lobby',members:[mk(c)]});
    rooms.set(id,nr);c.room=id;pushRoom(nr);pushList();return}
   if(m.t==='solo'&&!c.room){const k=Math.min(3,Math.max(1,m.bots|0)),sz=[3,4].includes(m.size)?m.size:5,id=genId();
-   const nr=newRoom({id,name:c.name+' vs 電腦',hostId:c.id,status:'play',solo:true,size:sz,limit:m.limit===5?5:10,members:[mk(c,sz)]});
+   const nr=newRoom({id,name:c.name+' vs 電腦',hostId:c.id,status:'play',solo:true,size:sz,limit:[5,20].includes(m.limit)?m.limit:10,level:[1,3].includes(m.level)?m.level:2,members:[mk(c,sz)]});
    for(let i=1;i<=k;i++)nr.members.push(mkBot(i,sz));rooms.set(id,nr);c.room=id;newGame(nr);return}
   if(m.t==='request'&&!c.room){const q=rooms.get(m.roomId);if(!q||q.status!=='lobby'||q.members.length>=6)return tx(c,{t:'denied',name:'',why:'房間已滿或已開始'});
    if(!q.pending.find(p=>p.id===c.id))q.pending.push({id:c.id,name:c.name});tx(c,{t:'wait',roomId:q.id,name:q.name});tx(clients.get(q.hostId),stateFor(q,q.hostId));return}
@@ -100,7 +110,8 @@ wss.on('connection',ws=>{let c=null;
   if(m.t==='addbot'&&c.id===r.hostId&&r.status==='lobby'&&r.members.length<6){r.members.push(mkBot(r.members.filter(x=>x.bot).length+1,r.size));pushRoom(r);pushList();return}
   if(m.t==='rmbot'&&c.id===r.hostId&&r.status==='lobby'){const b=r.members.find(x=>x.id===m.id&&x.bot);if(b){r.members=r.members.filter(x=>x!==b);pushRoom(r);pushList()}return}
   if(m.t==='size'&&c.id===r.hostId&&r.status==='lobby'&&[3,4,5].includes(m.n)){r.size=m.n;r.members.forEach(x=>x.card=newCard(m.n));pushRoom(r);return}
-  if(m.t==='limit'&&c.id===r.hostId&&r.status==='lobby'&&[5,10].includes(m.n)){r.limit=m.n;pushRoom(r);return}
+  if(m.t==='limit'&&c.id===r.hostId&&r.status==='lobby'&&[5,10,20].includes(m.n)){r.limit=m.n;pushRoom(r);return}
+  if(m.t==='level'&&c.id===r.hostId&&r.status==='lobby'&&[1,2,3].includes(m.n)){r.level=m.n;pushRoom(r);return}
   if(m.t==='reroll'&&r.status==='lobby'){const mem=r.members.find(x=>x.id===c.id);if(mem){mem.card=newCard(r.size);pushRoom(r)}return}
   if(m.t==='start'&&c.id===r.hostId&&r.status==='lobby'&&r.members.length>=2){r.status='play';r.pending.forEach(p=>tx(clients.get(p.id),{t:'denied',name:r.name,why:'遊戲已開始'}));r.pending=[];pushList();newGame(r);return}
   if(m.t==='ans'&&r.status==='play'&&r.turn&&r.turn.phase==='answer'){if(answerer(r).id!==c.id)return;
