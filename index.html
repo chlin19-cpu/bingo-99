@@ -31,6 +31,10 @@ button.g{background:var(--card);color:var(--fg);border:1px solid var(--line)}but
 @keyframes land{0%{transform:scale(1.35)}60%{transform:scale(.92)}100%{transform:scale(1)}}
 #ov{position:fixed;inset:0;background:#000b;display:none;flex-direction:column;align-items:center;justify-content:center;z-index:9;color:#fff;text-align:center}
 #ov.on{display:flex}.dz{display:flex}.ovt{font-size:20px;font-weight:700;min-height:30px;margin:6px}
+.dz .dice{width:92px;height:92px;font-size:40px;margin:5px}.dice.sm{width:58px;height:58px;font-size:26px;margin:3px;animation:none}
+.tb{height:10px;background:var(--bg);border-radius:6px;overflow:hidden;margin:8px 0}.tb i{display:block;height:100%;width:100%;background:var(--acc);transition:width .1s linear}
+.tb.low i{background:#c0392b}.kp{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:8px}.kp button{padding:14px 0;font-size:20px}
+.c.pk{outline:2px dashed var(--acc);cursor:pointer}
 </style></head><body>
 <h1>🎲 九九乘法賓果</h1><div id="app"></div><div id="ov"></div>
 <script>
@@ -52,32 +56,31 @@ function on(m){
  else if(m.t==='wait'){M.waiting=m;M.view='browse';render()}
  else if(m.t==='denied'){M.waiting=null;alert((m.name?'「'+m.name+'」':'')+'無法加入:'+m.why);render()}
  else if(m.t==='closed'||m.t==='left'){M.st=null;M.seq=undefined;M.view='home';if(m.why)alert(m.why);render()}
- else if(m.t==='state'){if(M.anim)M.queue.push(m);else handle(m)}}
+ else if(m.t==='bad'){if(navigator.vibrate)navigator.vibrate(200);const e=document.getElementById('tmsg');if(e){e.textContent='❌ 不對,再試一次';setTimeout(()=>{e.textContent=''},1500)}}
+ else if(m.t==='state'){if(m.turn)M.endAt=Date.now()+m.turn.msLeft;if(M.anim)M.queue.push(m);else handle(m)}}
 function handle(m){M.waiting=null;
- const fresh=M.seq!==undefined&&m.seq>M.seq&&m.lastRoll&&M.st&&M.st.id===m.id;
+ const fresh=m.turn&&m.turn.phase==='answer'&&(M.seq===undefined?m.turn.msLeft>m.limit*1000:(m.seq>M.seq&&M.st&&M.st.id===m.id));
  M.seq=m.seq;if(fresh)playRoll(m);else{M.st=m;M.view='room';render()}}
-async function playRoll(m){M.anim=true;const L=m.lastRoll,who=m.members.find(x=>x.id===L.by);
- $ov.className='on';$ov.innerHTML=`<div class="ovt">${esc(who?who.name:'')} 擲骰中…</div><div class="dz">${L.rolls.map(()=>'<div class="dice">?</div>').join('')}</div><div class="ovt" id="ovq"></div>`;
- const ds=[...$ov.querySelectorAll('.dice')];
- for(const [i,d] of ds.entries()){d.classList.add('tumble');if(navigator.vibrate)navigator.vibrate(40);
-  const iv=setInterval(()=>d.textContent=1+Math.random()*9|0,70);await wait(1100);clearInterval(iv);
-  d.classList.remove('tumble');d.textContent=L.rolls[i];d.classList.add('land');await wait(400)}
- $ov.querySelector('#ovq').textContent=m.S.lastEq;await wait(1300);
- $ov.className='';M.st=m;M.anim=false;render();
- if(M.queue.length)handle(M.queue.shift())}
+async function playRoll(m){M.anim=true;M.ans='';const who=m.members.find(x=>x.id===m.S.curId);
+ $ov.className='on';$ov.innerHTML=`<div class="ovt">${esc(who?who.name:'')} 擲骰</div><div class="dz">${m.turn.dice.map(()=>'<div class="dice">?</div>').join('')}</div><div class="ovt">${m.turn.free?'🎉 三顆相同!可任選號碼':''}</div>`;
+ const ds=[...$ov.querySelectorAll('.dice')];if(navigator.vibrate)navigator.vibrate(40);
+ ds.forEach((d,i)=>{d.style.animationDelay=i*120+'ms';d.classList.add('tumble')});
+ const iv=setInterval(()=>ds.forEach(d=>d.textContent=1+Math.random()*9|0),70);await wait(1250);clearInterval(iv);
+ ds.forEach((d,i)=>{d.classList.remove('tumble');d.style.animationDelay='0ms';d.textContent=m.turn.dice[i];d.classList.add('land')});await wait(800);
+ $ov.className='';M.st=m;M.anim=false;render();if(M.queue.length)handle(M.queue.shift())}
 
 const nLines=(card,called,n)=>linesFor(n).filter(l=>l.every(i=>called.has(card[i]))).length;
 function cardHTML(st,p,called,pre){const W=new Set();linesFor(st.size).forEach(l=>{if(l.every(i=>called.has(p.card[i])))l.forEach(i=>W.add(i))});
- const cur=!pre&&st.status==='play'&&st.S.curId===p.id;
- return `<div class="pc ${cur?'cur':''}"><h3><span>${p.bot?'🤖 ':''}${esc(p.name)}${p.id===cid?'(你)':''}${p.id===st.hostId?' 👑':''}</span><span>${nLines(p.card,called,st.size)} 連線</span></h3><div class="g5 s${st.size}" style="grid-template-columns:repeat(${st.size},1fr)">${p.card.map((v,i)=>`<div class="c ${W.has(i)?'w':called.has(v)?'m':''}">${v}</div>`).join('')}</div>${pre&&p.bot&&st.hostId===cid?`<button class="g" style="margin-top:8px;width:100%" onclick="send({t:'rmbot',id:'${p.id}'})">✕ 移除電腦</button>`:''}${pre&&p.id===cid?`<button class="g" style="margin-top:8px;width:100%" onclick="send({t:'reroll'})">🎲 重抽模板</button>`:''}</div>`}
+ const cur=!pre&&st.status==='play'&&st.S.curId===p.id;const pick=!pre&&p.id===cid&&cur&&st.turn&&st.turn.free&&st.turn.phase==='answer'&&!M.anim;
+ return `<div class="pc ${cur?'cur':''}"><h3><span>${p.bot?'🤖 ':''}${esc(p.name)}${p.id===cid?'(你)':''}${p.id===st.hostId?' 👑':''}</span><span>${nLines(p.card,called,st.size)} 連線</span></h3><div class="g5 s${st.size}" style="grid-template-columns:repeat(${st.size},1fr)">${p.card.map((v,i)=>`<div class="c ${W.has(i)?'w':called.has(v)?'m':''}${pick&&!called.has(v)?' pk':''}" ${pick&&!called.has(v)?`onclick="ans(${v})"`:''}>${v}</div>`).join('')}</div>${pre&&p.bot&&st.hostId===cid?`<button class="g" style="margin-top:8px;width:100%" onclick="send({t:'rmbot',id:'${p.id}'})">✕ 移除電腦</button>`:''}${pre&&p.id===cid?`<button class="g" style="margin-top:8px;width:100%" onclick="send({t:'reroll'})">🎲 重抽模板</button>`:''}</div>`}
 
 function render(){
  if(!M.online){$.innerHTML='<div class="panel">連線中…(若一直卡住,請確認網路與伺服器)</div>';return}
  if(!M.name&&M.view==='home'){$.innerHTML=`<div class="panel"><b>你的名字</b><div class="row" style="margin-top:8px"><input id="nm" maxlength="12" placeholder="輸入暱稱"><button onclick="setName()">確定</button></div></div>`;return}
  if(M.view==='home'){$.innerHTML=`<div class="panel"><div class="mut">哈囉,${esc(M.name)} <a href="#" onclick="M.name='';localStorage.name='';render();return false">改名</a></div>
   <div style="display:grid;gap:10px;margin-top:10px"><button onclick="newRoom()">➕ 開新房間</button><button class="g" onclick="M.view='browse';render()">🔍 搜尋房間</button>
-  <div class="row"><select id="sz"><option value="3">3×3</option><option value="4">4×4</option><option value="5" selected>5×5</option></select><select id="nb"><option value="1">1 個電腦</option><option value="2">2 個電腦</option><option value="3">3 個電腦</option></select><button class="g" style="flex:1" onclick="send({t:'solo',bots:+document.getElementById('nb').value,size:+document.getElementById('sz').value})">🤖 單人對電腦</button></div></div></div>
-  <div class="panel mut">規則:每人一張乘法表模板(可選 3×3、4×4、5×5)。輪流擲 9 面骰,當前點數 × 前一位玩家的點數 = 叫號,有該數字的人都標記。第一位先擲 2 次。先連成一線者獲勝;多人同時連線則繼續,直到再有人多連一線。</div>`;return}
+  <div class="row"><select id="sz"><option value="3">3×3</option><option value="4">4×4</option><option value="5" selected>5×5</option></select><select id="lm"><option value="10">10 秒</option><option value="5">5 秒</option></select><select id="nb"><option value="1">1 個電腦</option><option value="2">2 個電腦</option><option value="3">3 個電腦</option></select><button class="g" style="flex:1" onclick="send({t:'solo',bots:+document.getElementById('nb').value,size:+document.getElementById('sz').value,limit:+document.getElementById('lm').value})">🤖 單人對電腦</button></div></div></div>
+  <div class="panel mut">規則:每人一張乘法表模板(可選 3×3、4×4、5×5)。每回合擲 3 顆 9 面骰,在限時內任選兩顆相乘並輸入乘積,答對的數字所有人都標記;答不出來就換下一位。三顆骰子都一樣時,可任選一個數字。先連成一線者獲勝;多人同時連線則繼續,直到再有人多連一線。</div>`;return}
  if(M.view==='browse'){
   const q=M.q.trim().toLowerCase(),L=M.rooms.filter(r=>!q||(r.name+r.host+r.id).toLowerCase().includes(q));
   $.innerHTML=`<div class="row"><button class="g" onclick="M.view='home';send({t:'cancel'});M.waiting=null;render()">← 返回</button><input id="sq" placeholder="搜尋房名/房主/代碼" value="${esc(M.q)}" oninput="M.q=this.value;render();document.getElementById('sq').focus()" style="flex:1"></div>
@@ -89,15 +92,30 @@ function render(){
  const foot=`<button class="g r" style="margin-top:10px;width:100%" onclick="if(confirm('${st.status==='over'?'離開房間?':'離開會結束整場遊戲,確定?'}'))send({t:'leave'})">離開</button>`;
  if(st.status==='lobby'){
   $.innerHTML=head+(host&&st.pending.length?`<div class="panel"><b>📨 加入申請</b>${st.pending.map(p=>`<div class="li"><span>${esc(p.name)}</span><span class="row"><button onclick="send({t:'decide',id:'${p.id}',ok:true})">同意</button><button class="g" onclick="send({t:'decide',id:'${p.id}',ok:false})">拒絕</button></span></div>`).join('')}</div>`:'')+
-   `<div class="mut" style="margin:6px 0">已加入 ${st.members.length}/6 人。其他人可在「搜尋房間」找到這個房間並申請,也可以加入電腦玩家。</div><div class="row" style="margin-bottom:8px"><span class="mut">模板大小</span>${host?[3,4,5].map(n=>`<button class="${st.size===n?'':'g'}" onclick="send({t:'size',n:${n}})">${n}×${n}</button>`).join(''):`<b>${st.size}×${st.size}</b>`}</div><div class="cards">${order.map(p=>cardHTML(st,p,called,true)).join('')}</div>`+
+   `<div class="mut" style="margin:6px 0">已加入 ${st.members.length}/6 人。其他人可在「搜尋房間」找到這個房間並申請,也可以加入電腦玩家。</div><div class="row" style="margin-bottom:8px"><span class="mut">模板大小</span>${host?[3,4,5].map(n=>`<button class="${st.size===n?'':'g'}" onclick="send({t:'size',n:${n}})">${n}×${n}</button>`).join(''):`<b>${st.size}×${st.size}</b>`}</div><div class="row" style="margin-bottom:8px"><span class="mut">答題時間</span>${host?[5,10].map(n=>`<button class="${st.limit===n?'':'g'}" onclick="send({t:'limit',n:${n}})">${n} 秒</button>`).join(''):`<b>${st.limit} 秒</b>`}</div><div class="cards">${order.map(p=>cardHTML(st,p,called,true)).join('')}</div>`+
    (host?`<button class="g" style="width:100%;margin-bottom:8px" ${st.members.length>=6?'disabled':''} onclick="send({t:'addbot'})">🤖 加入電腦玩家</button><button style="width:100%" ${st.members.length<2?'disabled':''} onclick="send({t:'start'})">開始遊戲(至少 2 人)</button>`:'<div class="mut">等待房主開始…</div>')+foot;return}
- const cur=st.members.find(x=>x.id===st.S.curId),mine=st.S.curId===cid,first=st.S.log.length===0;
+ const cur=st.members.find(x=>x.id===st.S.curId),mine=st.S.curId===cid,T=st.turn,ansing=T&&T.phase==='answer';
+ const nm=id=>esc((st.members.find(x=>x.id===id)||{name:'?'}).name),lc=st.lastCall;
+ const lcH=lc?`<div class="mut" style="text-align:center;margin-top:6px">${lc.timeout?'⏰ '+nm(lc.by)+' 超時,換下一位':'✔ '+nm(lc.by)+':<b>'+lc.eq+'</b>'}</div>`:'';
  let mid;
- if(st.S.win)mid=`<div class="panel"><div class="eq">🏆 ${st.S.win.map(id=>esc(st.members.find(x=>x.id===id).name)).join('、')} 獲勝!</div><div class="mut">最後叫號:${st.S.lastEq}</div></div>`;
- else mid=`<div class="panel"><div class="row" style="justify-content:space-between"><div><div><b>${esc(cur.name)}</b> 的回合${mine?'':'(等待中)'}</div><div class="mut">${first?'首輪擲 2 次相乘':'乘以前一位的點數 '+st.S.prev}</div></div>
-  ${mine?`<button id="rb" onclick="this.disabled=true;send({t:'roll'})">🎲 擲骰</button>`:''}</div>${st.S.log.length?`<div class="mut" style="margin-top:8px">上一次叫號:<b>${st.S.lastEq}</b></div>`:''}</div>`;
- const fin=st.S.fin&&!st.S.win?`<div class="panel mut">⚖️ ${st.S.fin.map(id=>esc(st.members.find(x=>x.id===id).name)).join('、')} 同時連線,繼續比賽直到有人再多連一線。</div>`:'';
- $.innerHTML=head+mid+fin+`<div class="cards">${order.map(p=>cardHTML(st,p,called,false)).join('')}</div><div class="mut" style="margin:6px 0">已叫號碼</div><div class="hist">${[...st.S.log].reverse().map(x=>`<span>${x}</span>`).join('')||'尚無'}</div>`+foot}
+ if(st.S.win)mid=`<div class="panel"><div class="eq">🏆 ${st.S.win.map(nm).join('、')} 獲勝!</div>${lcH}</div>`;
+ else mid=`<div class="panel"><div class="row" style="justify-content:space-between"><div><b>${esc(cur.name)}</b> 的回合${mine?'':'(等待中)'}</div><div class="eq" id="tnum"></div></div>
+  <div class="tb" id="tb"><i id="tbar"></i></div>
+  <div class="row" style="justify-content:center">${T?T.dice.map(d=>`<div class="dice sm">${d}</div>`).join(''):''}</div>
+  <div class="mut" style="text-align:center">${!ansing?'':T.free?'🎉 三顆相同!點自己模板上的一格,或輸入任一乘積':mine?'任選兩顆相乘,輸入乘積':'等待 '+esc(cur.name)+' 作答'}</div>
+  <div class="mut" id="tmsg" style="text-align:center;min-height:18px;color:#c0392b"></div>${lcH}
+  ${mine&&ansing?`<div class="eq" id="ansv" style="text-align:center;margin-top:6px">${M.ans||'_'}</div><div class="kp">${[1,2,3,4,5,6,7,8,9].map(n=>`<button class="g" onclick="key('${n}')">${n}</button>`).join('')}<button class="g" onclick="key('b')">⌫</button><button class="g" onclick="key('0')">0</button><button onclick="submit()">✔</button></div>`:''}</div>`;
+ const fin=st.S.fin&&!st.S.win?`<div class="panel mut">⚖️ ${st.S.fin.map(nm).join('、')} 同時連線,繼續比賽直到有人再多連一線。</div>`:'';
+ $.innerHTML=head+mid+fin+`<div class="cards">${order.map(p=>cardHTML(st,p,called,false)).join('')}</div><div class="mut" style="margin:6px 0">已叫號碼</div><div class="hist">${[...st.S.log].reverse().map(x=>`<span>${x}</span>`).join('')||'尚無'}</div>`+foot;tick()}
+M.ans='';
+function key(d){if(d==='b')M.ans=M.ans.slice(0,-1);else if(M.ans.length<2)M.ans+=d;const e=document.getElementById('ansv');if(e)e.textContent=M.ans||'_'}
+function submit(){if(!M.ans)return;send({t:'ans',v:+M.ans});M.ans='';const e=document.getElementById('ansv');if(e)e.textContent='_'}
+function ans(v){send({t:'ans',v})}
+function tick(){const st=M.st,T=st&&st.turn,bar=document.getElementById('tbar'),num=document.getElementById('tnum');if(!bar||!num)return;
+ if(M.anim||!T||T.phase!=='answer'){bar.style.width=T&&T.phase==='answer'?'100%':'0%';num.textContent='';return}
+ const sec=Math.min(st.limit,Math.max(0,(M.endAt-Date.now())/1000));bar.style.width=(sec/st.limit*100)+'%';num.textContent=Math.ceil(sec)+' 秒';
+ document.getElementById('tb').classList.toggle('low',sec<=2)}
+setInterval(tick,100);
 function setName(){const v=document.getElementById('nm').value.trim();if(!v)return;M.name=v;localStorage.name=v;send({t:'name',name:v});render()}
 function newRoom(){send({t:'create',name:M.name+' 的房間'})}
 connect();render();
