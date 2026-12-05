@@ -28,7 +28,7 @@ function replay(r){const M=r.members,S={marks:{},log:[],fin:null,level:0,win:nul
 const answerer=r=>r.members[(r.turnNo+r.turn.off)%r.members.length];
 function stateFor(r,vid){const S=replay(r),M=r.members,T=r.turn,marks={};M.forEach(m=>marks[m.id]=[...S.marks[m.id]]);
  return {t:'state',id:r.id,name:r.name,status:r.status,phase:r.phase,gameNo:r.gameNo,size:r.size,limit:r.limit,level:r.level,hostId:r.hostId,seq:r.seq,
-  members:M.map(m=>({id:m.id,name:m.name,card:m.card,bot:!!m.bot})),
+  members:M.map(m=>({id:m.id,name:m.name,card:m.card,bot:!!m.bot,streak:(r.streaks&&r.streaks[m.id])||0})),
   pending:vid===r.hostId?r.pending.map(p=>({id:p.id,name:p.name})):[],orderInfo:r.phase==='order'?r.orderInfo:null,
   turn:T?{dice:T.dice,free:T.free,phase:T.phase,off:T.off,ansId:answerer(r).id,msLeft:Math.max(0,T.ends-Date.now())}:null,lastCall:r.lastCall,
   S:{marks,log:S.log,fin:S.fin&&S.fin.map(i=>M[i].id),win:S.win&&S.win.map(i=>M[i].id),curId:M[r.turnNo%M.length].id}}}
@@ -38,7 +38,7 @@ function pushList(){const L=[...rooms.values()].filter(r=>r.status==='lobby'&&!r
 const genId=()=>{let id;do{id=Array.from({length:4},()=>'ABCDEFGHJKMNPQRSTUVWXYZ23456789'[rnd(31)]).join('')}while(rooms.has(id));return id};
 const mk=(c,n=5)=>({id:c.id,name:c.name,card:newCard(n)});
 const mkBot=(i,n)=>({id:'bot-'+i+Math.random().toString(36).slice(2,6),name:'電腦'+i,card:newCard(n),bot:true});
-const newRoom=(o)=>({calls:[],turnNo:0,turn:null,phase:'lobby',gameNo:0,orderInfo:null,tk:0,lastCall:null,timer:null,seq:0,pending:[],size:5,limit:10,level:2,...o});
+const newRoom=(o)=>({calls:[],turnNo:0,turn:null,phase:'lobby',gameNo:0,orderInfo:null,tk:0,lastCall:null,timer:null,seq:0,pending:[],streaks:{},size:5,limit:10,level:2,...o});
 
 /* 開局:每人擲骰決定順序(平手的人重擲)→ 3 顆骰限時作答 → 答錯/超時由下一位補答 */
 const pairs=d=>[d[0]*d[1],d[0]*d[2],d[1]*d[2]];
@@ -46,7 +46,7 @@ function rollOrder(ids){const rounds=[];
  const rec=(g,tie)=>{const rolls=g.map(id=>({id,v:1+rnd(9)}));rounds.push({rolls,tie});const by={};rolls.forEach(x=>(by[x.v]=by[x.v]||[]).push(x.id));
   return Object.keys(by).map(Number).sort((a,b)=>b-a).flatMap(v=>by[v].length>1?rec(by[v],true):by[v])};
  const order=rec(ids,false);return {rounds,order}}
-function newGame(r){r.status='play';r.gameNo++;r.calls=[];r.turnNo=0;r.turn=null;r.lastCall=null;clearTimeout(r.timer);
+function newGame(r){r.status='play';r.gameNo++;r.calls=[];r.turnNo=0;r.turn=null;r.lastCall=null;r.streaks={};r.members.forEach(m=>r.streaks[m.id]=0);clearTimeout(r.timer);
  const info=rollOrder(r.members.map(m=>m.id));r.members=info.order.map(id=>r.members.find(m=>m.id===id));
  r.phase='order';r.orderInfo=info;r.seq++;pushRoom(r);
  r.timer=setTimeout(()=>{if(rooms.get(r.id)!==r)return;r.phase='turn';r.orderInfo=null;startTurn(r)},info.rounds.length*2300+info.order.length*250+1900)}
@@ -58,15 +58,71 @@ function schedule(r,first){const T=r.turn,key=++r.tk;T.key=key;pushRoom(r);clear
  if(a.bot)botPlay(r,a,key,T.ends-Date.now()-r.limit*1000)}
 function resolve(r,key,v){if(rooms.get(r.id)!==r||r.status!=='play'||!r.turn||r.turn.key!==key||r.turn.phase!=='answer')return;
  clearTimeout(r.timer);const T=r.turn,a=answerer(r),d=T.dice,n=r.members.length;
- const valid=v!=null&&(T.free?PRODS.includes(v):pairs(d).includes(v));
- if(valid){r.calls.push({v,by:T.off===0?null:a.id});let eq='任選 '+v;
-  if(!T.free){const p=[[0,1],[0,2],[1,2]].find(([i,j])=>d[i]*d[j]===v);eq=`${d[p[0]]} × ${d[p[1]]} = ${v}`}
-  r.lastCall={by:a.id,v,eq,solo:T.off>0};T.phase='done';if(replay(r).win)r.status='over';pushRoom(r);
-  if(r.status==='play')r.timer=setTimeout(()=>{if(rooms.get(r.id)!==r)return;r.turnNo++;startTurn(r)},PAUSE);return}
+ r.streaks=r.streaks||{};
+
+ // 豹子(三顆相同)專屬邏輯:若超時未選或無效輸入，直接隨機選一數，不理會逾時/答錯補答規則
+ if(T.free){
+  const isAuto=!(v!=null&&PRODS.includes(v));
+  const picked=isAuto?PRODS[rnd(PRODS.length)]:v;
+  r.calls.push({v:picked,by:null});
+  const st=(r.streaks[a.id]||0)+1;
+  const bonus=st>0&&st%5===0;
+  r.streaks[a.id]=st;
+  r.lastCall={by:a.id,v:picked,eq:(isAuto?'隨機選 ':'任選 ')+picked,solo:false,autoFree:isAuto,bonus,streak:st};
+  T.phase='done';
+  if(replay(r).win)r.status='over';
+  pushRoom(r);
+  if(r.status==='play'){
+   r.timer=setTimeout(()=>{
+    if(rooms.get(r.id)!==r)return;
+    if(bonus){
+     // 連續答對5次獎勵：多玩一次，讓答對者成為下一回合主擲者
+     const idx=r.members.findIndex(m=>m.id===a.id);
+     if(idx>=0)r.turnNo=idx;else r.turnNo++;
+    }else{
+     r.turnNo++;
+    }
+    startTurn(r);
+   },PAUSE);
+  }
+  return;
+ }
+
+ const valid=v!=null&&pairs(d).includes(v);
+ if(valid){
+  r.calls.push({v,by:T.off===0?null:a.id});
+  const p=[[0,1],[0,2],[1,2]].find(([i,j])=>d[i]*d[j]===v);
+  const eq=`${d[p[0]]} × ${d[p[1]]} = ${v}`;
+  const st=(r.streaks[a.id]||0)+1;
+  const bonus=st>0&&st%5===0;
+  r.streaks[a.id]=st;
+  r.lastCall={by:a.id,v,eq,solo:T.off>0,bonus,streak:st};
+  T.phase='done';
+  if(replay(r).win)r.status='over';
+  pushRoom(r);
+  if(r.status==='play'){
+   r.timer=setTimeout(()=>{
+    if(rooms.get(r.id)!==r)return;
+    if(bonus){
+     // 連續答對5次獎勵：多玩一次，讓答對者立即獲得下一回合
+     const idx=r.members.findIndex(m=>m.id===a.id);
+     if(idx>=0)r.turnNo=idx;else r.turnNo++;
+    }else{
+     r.turnNo++;
+    }
+    startTurn(r);
+   },PAUSE);
+  }
+  return;
+ }
+
+ // 答錯或超時：連勝歸零，交由下一位補答
+ r.streaks[a.id]=0;
  r.lastCall={by:a.id,timeout:v==null,wrong:v!=null};T.off++;
  if(T.off>=n){r.lastCall.none=true;T.off=n-1;T.phase='done';pushRoom(r);
   r.timer=setTimeout(()=>{if(rooms.get(r.id)!==r)return;r.turnNo++;startTurn(r)},PAUSE);return}
  T.ends=Date.now()+PASS+r.limit*1000;schedule(r)}
+
 /* 電腦強度:1 弱 / 2 中 / 3 強 —— 差別在答對率、反應速度、選號策略 */
 const LV={1:{acc:.55,lo:.45,hi:.95},2:{acc:.8,lo:.2,hi:.7},3:{acc:.97,lo:.02,hi:.3}};
 function gain(card,marked,v,n){const i=card.indexOf(v);if(i<0||marked.has(v))return 0;
@@ -78,11 +134,11 @@ function botPlay(r,cur,key,lead){const S=replay(r),mine=S.marks[cur.id],lv=LV[r.
  else if(r.level===2){const g=opts.filter(v=>cur.card.includes(v)&&!mine.has(v));const pool=g.length?g:opts;pick=pool[rnd(pool.length)]}   // 中:優先選自己模板有的
  else{const sc=v=>gain(cur.card,mine,v,r.size)-(all?.7*Math.max(0,...r.members.filter(m=>m!==cur).map(m=>gain(m.card,S.marks[m.id],v,r.size))):0);   // 強:算分,盡量幫自己、不幫對手
   pick=opts.slice().sort((a,b)=>sc(b)-sc(a)||rnd(3)-1)[0]}
- let ans=pick;if(Math.random()>lv.acc){if(Math.random()<.5)return;ans=pick+1}                        // 失手:超時或答錯
+ let ans=pick;if(!T.free&&Math.random()>lv.acc){if(Math.random()<.5)return;ans=pick+1}                        // 失手:超時或答錯(豹子必選)
  const delay=Math.min(800+r.limit*1000*(lv.lo+Math.random()*(lv.hi-lv.lo)),r.limit*1000-500);
  setTimeout(()=>resolve(r,key,ans),Math.max(0,lead)+delay)}
 
-function removeFrom(r,id){r.members=r.members.filter(m=>m.id!==id);r.pending=r.pending.filter(p=>p.id!==id);const c=clients.get(id);if(c)c.room=null}
+function removeFrom(r,id){r.members=r.members.filter(m=>m.id!==id);r.pending=r.pending.filter(p=>p.id!==id);if(r.streaks)delete r.streaks[id];const c=clients.get(id);if(c)c.room=null}
 function leave(c){const r=rooms.get(c.room);if(!r){c.room=null;return}
  if(r.status!=='over'&&(c.id===r.hostId||r.status==='play')){
   r.members.forEach(m=>{const x=clients.get(m.id);if(x){x.room=null;if(x.id!==c.id)tx(x,{t:'closed',why:c.id===r.hostId?'房主已離開':'有玩家離開,遊戲結束'})}});
